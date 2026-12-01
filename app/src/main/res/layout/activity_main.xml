@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:id="@+id/topBar"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="2dp">
+
+        <Button android:id="@+id/backBtn" style="?android:attr/borderlessButtonStyle"
+            android:layout_width="40dp" android:layout_height="match_parent"
+            android:minWidth="0dp" android:padding="0dp" android:text="◀" />
+        <Button android:id="@+id/fwdBtn" style="?android:attr/borderlessButtonStyle"
+            android:layout_width="40dp" android:layout_height="match_parent"
+            android:minWidth="0dp" android:padding="0dp" android:text="▶" />
+        <Button android:id="@+id/reloadBtn" style="?android:attr/borderlessButtonStyle"
+            android:layout_width="40dp" android:layout_height="match_parent"
+            android:minWidth="0dp" android:padding="0dp" android:text="⟳" />
+
+        <EditText
+            android:id="@+id/urlBar"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:hint="Search or URL"
+            android:imeOptions="actionGo"
+            android:inputType="textUri"
+            android:maxLines="1"
+            android:selectAllOnFocus="true"
+            android:textSize="14sp" />
+
+        <Button android:id="@+id/tabsBtn" style="?android:attr/borderlessButtonStyle"
+            android:layout_width="40dp" android:layout_height="match_parent"
+            android:minWidth="0dp" android:padding="0dp" android:text="1" />
+        <Button android:id="@+id/menuBtn" style="?android:attr/borderlessButtonStyle"
+            android:layout_width="36dp" android:layout_height="match_parent"
+            android:minWidth="0dp" android:padding="0dp" android:text="⋮" />
+    </LinearLayout>
+
+    <ProgressBar
+        android:id="@+id/progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:max="100"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="8dp"
+        android:text=""
+        android:textSize="11sp" />
+
+    <!-- One WebView per tab is attached here; only the current one is visible. -->
+    <FrameLayout
+        android:id="@+id/webContainer"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <TextView
+        android:id="@+id/logView"
+        android:layout_width="match_parent"
+        android:layout_height="90dp"
+        android:background="#111111"
+        android:fontFamily="monospace"
+        android:padding="4dp"
+        android:scrollbars="vertical"
+        android:textColor="#33FF33"
+        android:textSize="10sp"
+        android:visibility="gone" />
+</LinearLayout>

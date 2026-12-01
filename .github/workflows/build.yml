@@ -1,0 +1,47 @@
+name: Build Glasswing Browser 2 APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Android SDK packages
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "build-tools;34.0.0" "platforms;android-34" >/dev/null
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Decode keystore
+        run: |
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+            echo "keystore decoded"
+          else
+            echo "::warning::KEYSTORE_BASE64 empty - building with debug signing"
+          fi
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      - name: Build release APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon :app:assembleRelease
+        env:
+          GW_KEYSTORE: ${{ runner.temp }}/release.p12
+          GW_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          GW_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          GW_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: glasswing-browser2-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
