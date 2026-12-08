@@ -12,3 +12,20 @@ viewport to 1280 css px from document start (like desktop Chrome), hides mobile 
 (touch points, platform, UA-CH mobile), and lets overview mode zoom the full page to fit the screen.
 
 Menu: Desktop site, Always desktop site, Full screen (Back exits), Fit page to screen, Clear cookies & cache.
+
+## v2.1.0: Agent CDP relay (off by default)
+
+Menu → **Agent CDP relay** → Start. This turns on WebView debugging and runs a small relay inside the app:
+
+    box --TCP--> <phone tun0 100.x>:9222/<token>/...  -->  localabstract:webview_devtools_remote_<pid>
+
+- It binds only to the Tailscale interface (tun0), never the carrier IP.
+- Only the allowed peer IPs can connect (default `100.77.172.18`, editable).
+- Every path must start with `/<token>`. **New token** rotates it.
+- `/json/version` is rewritten so `webSocketDebuggerUrl` points back through the relay (`/devtools/browser`), because a WebView does not list a browser target by itself.
+- It runs only while the app is open. Keep it in the foreground during a handoff.
+
+On the box:
+
+    curl http://<phone-100.x>:9222/<token>/json/version
+    volleybot handoff --cdp http://<phone-100.x>:9222/<token> --reason "EPFO captcha"

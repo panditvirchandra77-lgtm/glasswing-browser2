@@ -57,6 +57,18 @@ class MainActivity : AppCompatActivity() {
 
     private val home = "https://www.google.com"
 
+    // ---- agent CDP relay (off by default) ----
+    private var relay: CdpRelay? = null
+    private var relayOn: Boolean
+        get() = prefs.getBoolean("cdp_on", false)
+        set(v) { prefs.edit().putBoolean("cdp_on", v).apply() }
+    private val relayToken: String
+        get() = prefs.getString("cdp_token", null) ?: CdpRelay.newToken().also { prefs.edit().putString("cdp_token", it).apply() }
+    private var relayAllow: String
+        get() = prefs.getString("cdp_allow", "100.77.172.18") ?: ""
+        set(v) { prefs.edit().putString("cdp_allow", v).apply() }
+    private val relayPort = 9222
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -88,7 +100,75 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        if (relayOn) { WebView.setWebContentsDebuggingEnabled(true); startRelay(quiet = true) }
         newTab(intent?.dataString ?: home)
+    }
+
+    // ---------------- agent CDP relay ----------------
+    private fun relayUrl(): String? = relay?.bindAddress?.let { "http://$it:$relayPort/$relayToken" }
+
+    private fun startRelay(quiet: Boolean = false): Boolean {
+        relay?.stop()
+        val allow = relayAllow.split(',', ' ').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val r = CdpRelay(relayPort, relayToken, allow)
+        val err = r.start()
+        if (err != null) { relay = null; if (!quiet) Toast.makeText(this, err, Toast.LENGTH_LONG).show(); return false }
+        relay = r
+        return true
+    }
+
+    private fun stopRelay() {
+        relay?.stop(); relay = null
+        WebView.setWebContentsDebuggingEnabled(false)
+    }
+
+    private fun showRelayDialog() {
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val box = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding(pad, pad / 2, pad, 0) }
+        val info = TextView(this).apply { setTextIsSelectable(true) }
+        val allowEt = EditText(this).apply { setText(relayAllow); hint = "Allowed IPs (comma), e.g. box 100.x" }
+        box.addView(info); box.addView(TextView(this).apply { text = "\nAllowed IPs:" }); box.addView(allowEt)
+        fun refresh() {
+            info.text = if (relay?.running == true)
+                "Status: ON\nCDP URL (token wala, password jaisa rakho):\n${relayUrl()}\n\nBox pe: volleybot handoff --cdp <URL>"
+            else "Status: OFF\nTailscale ON rakho. ON karte hi WebView debugging + relay chalega."
+        }
+        refresh()
+        val dlg = AlertDialog.Builder(this).setTitle("Agent CDP relay")
+            .setView(box)
+            .setPositiveButton(if (relay?.running == true) "Stop" else "Start", null)
+            .setNeutralButton("Copy URL", null)
+            .setNegativeButton("New token", null)
+            .create()
+        dlg.setOnShowListener {
+            val pos = dlg.getButton(AlertDialog.BUTTON_POSITIVE)
+            pos.setOnClickListener {
+                relayAllow = allowEt.text.toString().trim()
+                if (relay?.running == true) { stopRelay(); relayOn = false }
+                else {
+                    WebView.setWebContentsDebuggingEnabled(true)
+                    if (startRelay()) relayOn = true else WebView.setWebContentsDebuggingEnabled(false)
+                }
+                pos.text = if (relay?.running == true) "Stop" else "Start"
+                refresh()
+            }
+            dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                val u = relayUrl()
+                if (u == null) Toast.makeText(this, "Relay OFF hai", Toast.LENGTH_SHORT).show()
+                else {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("cdp", u))
+                    Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+                }
+            }
+            dlg.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                prefs.edit().putString("cdp_token", CdpRelay.newToken()).apply()
+                relayAllow = allowEt.text.toString().trim()
+                if (relay?.running == true) startRelay()
+                refresh()
+            }
+        }
+        dlg.show()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -251,6 +331,7 @@ class MainActivity : AppCompatActivity() {
         m.add(0, 5, 0, "Full screen")
         m.add(0, 6, 0, "Fit page to screen")
         m.add(0, 7, 0, "Clear cookies & cache")
+        m.add(0, 8, 0, "Agent CDP relay" + if (relay?.running == true) " (ON)" else "")
         pm.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> newTab(home)
@@ -267,6 +348,7 @@ class MainActivity : AppCompatActivity() {
                     current?.web?.clearCache(true)
                     Toast.makeText(this, "Cleared", Toast.LENGTH_SHORT).show()
                 }
+                8 -> showRelayDialog()
             }
             true
         }
@@ -285,6 +367,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        relay?.stop(); relay = null
         tabs.forEach { try { it.web.destroy() } catch (_: Exception) {} }
         tabs.clear(); current = null
         super.onDestroy()
