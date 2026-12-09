@@ -29,3 +29,26 @@ On the box:
 
     curl http://<phone-100.x>:9222/<token>/json/version
     volleybot handoff --cdp http://<phone-100.x>:9222/<token> --reason "EPFO captcha"
+
+## Driving mobile Gmail over the relay (agent notes, 2026-12-09)
+
+Two gotchas hit while verifying an Empero signup email through the phone's WebView:
+
+1. **`element.click()` does not open emails.** In mobile Gmail the row click works via JS, but the
+   "Confirm email" CTA inside the opened conversation needs a *trusted* event — synthetic JS clicks
+   are ignored. Fix: get the CTA's bounding box (`getBoundingClientRect`) and send a real pointer
+   event over CDP:
+
+       Input.dispatchMouseEvent  {type:"mousePressed",  x, y, button:"left", clickCount:1}
+       Input.dispatchMouseEvent  {type:"mouseReleased", x, y, button:"left", clickCount:1}
+
+   (`Input.dispatchTouchEvent` also works; the WS round-trip can time out on slow links — retry.)
+
+2. **Verify links are one-shot and expire in 15 minutes.** If the inbox shows an old mail, don't
+   dig for its link — request a fresh one (Empero: login page → "Email link" tab → email →
+   "Email me a sign-in link"), then read the newest mail. The conversation URL flips to
+   `#cv/...` once the email is open; links then appear in the main document.
+
+Also: a brand-new Google account sign-in over the relay will trigger phone-verification
+("tap the sign-in notification, tap NN"). That one genuinely needs the human — hand the code to
+the user instead of retrying.
