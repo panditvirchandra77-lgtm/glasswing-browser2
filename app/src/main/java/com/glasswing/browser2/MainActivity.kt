@@ -58,7 +58,9 @@ class MainActivity : AppCompatActivity() {
     private val home = "https://www.google.com"
 
     // ---- agent CDP relay (off by default) ----
-    private var relay: CdpRelay? = null
+    private var relay: CdpRelay?
+        get() = RelayService.relay
+        set(_) {}
     private var relayOn: Boolean
         get() = prefs.getBoolean("cdp_on", false)
         set(v) { prefs.edit().putBoolean("cdp_on", v).apply() }
@@ -108,18 +110,24 @@ class MainActivity : AppCompatActivity() {
     private fun relayUrl(): String? = relay?.bindAddress?.let { "http://$it:$relayPort/$relayToken" }
 
     private fun startRelay(quiet: Boolean = false): Boolean {
-        relay?.stop()
-        val allow = relayAllow.split(',', ' ').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-        val r = CdpRelay(relayPort, relayToken, allow)
-        val err = r.start()
-        if (err != null) { relay = null; if (!quiet) Toast.makeText(this, err, Toast.LENGTH_LONG).show(); return false }
-        relay = r
+        relayToken // make sure a token exists
+        val err = RelayService.start(this)
+        relay = RelayService.relay
+        if (err != null) { if (!quiet) Toast.makeText(this, err, Toast.LENGTH_LONG).show(); return false }
+        askNotificationPermission()
         return true
     }
 
     private fun stopRelay() {
-        relay?.stop(); relay = null
+        RelayService.stop(this); relay = null
         WebView.setWebContentsDebuggingEnabled(false)
+    }
+
+    private fun askNotificationPermission() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+        }
     }
 
     private fun showRelayDialog() {
@@ -130,7 +138,7 @@ class MainActivity : AppCompatActivity() {
         box.addView(info); box.addView(TextView(this).apply { text = "\nAllowed IPs:" }); box.addView(allowEt)
         fun refresh() {
             info.text = if (relay?.running == true)
-                "Status: ON\nCDP URL (token wala, password jaisa rakho):\n${relayUrl()}\n\nBox pe: volleybot handoff --cdp <URL>"
+                "Status: ON (minimize karne par bhi chalega)\nCDP URL (token wala, password jaisa rakho):\n${relayUrl()}\n\nBox pe: volleybot handoff --cdp <URL>"
             else "Status: OFF\nTailscale ON rakho. ON karte hi WebView debugging + relay chalega."
         }
         refresh()
@@ -367,7 +375,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        relay?.stop(); relay = null
+        // Activity gone = WebViews gone, so nothing left to relay: stop service too.
+        // (Minimize / screen off does NOT reach here; the service keeps the relay alive then.)
+        if (isFinishing) RelayService.stop(this)
         tabs.forEach { try { it.web.destroy() } catch (_: Exception) {} }
         tabs.clear(); current = null
         super.onDestroy()

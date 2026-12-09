@@ -27,7 +27,7 @@ import java.security.SecureRandom
  *  - Binds ONLY to the Tailscale interface (tun0), never 0.0.0.0 / the carrier IP.
  *  - Peer IP must be in the allow-list (default: the box).
  *  - Every path must start with /<token>; the token is stripped before forwarding.
- *  - Off by default; only runs while the app process is alive.
+ *  - Off by default; kept alive by RelayService (foreground service + wakelock) while ON.
  *
  * The WebView DevTools server only accepts its own app uid (or adb shell), so the relay
  * must live inside this app; no adb is needed.
@@ -102,7 +102,12 @@ class CdpRelay(
             val isUpgrade = lines.any { it.lowercase().startsWith("upgrade:") && it.lowercase().contains("websocket") }
 
             // Headers to forward, with Host rewritten to localhost (DevTools rejects odd hosts).
-            val fwdHeaders = lines.drop(1).filter { it.isNotEmpty() && !it.lowercase().startsWith("host:") }
+            // Origin is dropped too: DevTools rejects any non-local Origin with 403 (remote-allow-origins check);
+            // a request with no Origin header is accepted.
+            val fwdHeaders = lines.drop(1).filter {
+                val l = it.lowercase()
+                it.isNotEmpty() && !l.startsWith("host:") && !l.startsWith("origin:")
+            }
 
             if (!isUpgrade && path.startsWith("/json")) {
                 // Fetch upstream JSON, then rewrite ws URLs so they come back through us + token.

@@ -23,7 +23,7 @@ Menu → **Agent CDP relay** → Start. This turns on WebView debugging and runs
 - Only the allowed peer IPs can connect (default `100.77.172.18`, editable).
 - Every path must start with `/<token>`. **New token** rotates it.
 - `/json/version` is rewritten so `webSocketDebuggerUrl` points back through the relay (`/devtools/browser`), because a WebView does not list a browser target by itself.
-- It runs only while the app is open. Keep it in the foreground during a handoff.
+- v2.1.1+: once ON it keeps running when the app is minimized or the screen is off (foreground service + wakelock, "Agent CDP relay ON" notification). Swiping the app away from Recents stops it. Set Battery → Unrestricted for this app and Tailscale.
 
 On the box:
 
