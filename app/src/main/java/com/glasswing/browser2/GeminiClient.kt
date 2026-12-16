@@ -31,7 +31,7 @@ object GeminiClient {
     }
 
     /** Call generateContent, return the first candidate text or null. */
-    fun generate(ctx: Context, prompt: String, model: String = "gemini-2.0-flash"): String? {
+    fun generate(ctx: Context, prompt: String, model: String = "gemini-3.1-flash-live-preview"): String? {
         val key = Config.geminiKey(ctx)
         if (key.isBlank()) return null
         val body = JSONObject()
