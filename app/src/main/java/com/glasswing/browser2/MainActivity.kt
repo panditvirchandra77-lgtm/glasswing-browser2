@@ -600,13 +600,15 @@ class MainActivity : AppCompatActivity(), CommandHandler {
     private fun showBrainSettings() {
         val urlEt = EditText(this).apply { setText(Config.gatewayUrl(this@MainActivity)); hint = "Gateway URL (e.g. https://host:8443/gw)" }
         val tokenEt = EditText(this).apply { setText(Config.gatewayToken(this@MainActivity)); hint = "Gateway token" }
-        val box = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding(48, 24, 48, 0); addView(urlEt); addView(tokenEt) }
+        val gemEt = EditText(this).apply { setText(Config.geminiKey(this@MainActivity)); hint = "Gemini API key (optional)" }
+        val box = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding(48, 24, 48, 0); addView(urlEt); addView(tokenEt); addView(gemEt) }
         AlertDialog.Builder(this).setTitle("Glasswing brain")
             .setView(box)
             .setPositiveButton("Save & connect") { _, _ ->
                 androidx.preference.PreferenceManager.getDefaultSharedPreferences(this@MainActivity).edit()
                     .putString("gateway_url", urlEt.text.toString().trim())
                     .putString("gateway_token", tokenEt.text.toString().trim())
+                    .putString("gemini_key", gemEt.text.toString().trim())
                     .apply()
                 startService(Intent(this, AgentService::class.java))
                 Narration.narrate("Brain connecting...", true)

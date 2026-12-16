@@ -17,6 +17,10 @@ object Config {
     fun gatewayToken(ctx: Context): String =
         prefs(ctx).getString("gateway_token", "") ?: ""
 
+    /** Gemini API key (optional) for the built-in Gemini voice/brain core. */
+    fun geminiKey(ctx: Context): String =
+        prefs(ctx).getString("gemini_key", "") ?: ""
+
     // Origins where window.glasswing must be absent / re-nulled (sensitive portals).
     // Comma separated host substrings.
     fun sensitiveHosts(ctx: Context): List<String> =
