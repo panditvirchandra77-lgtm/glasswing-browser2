@@ -1,6 +1,8 @@
 package com.glasswing.browser2
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -8,6 +10,8 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.util.Timer
+import java.util.TimerTask
 import java.util.concurrent.TimeUnit
 
 /**
@@ -20,6 +24,9 @@ import java.util.concurrent.TimeUnit
  * Commands: dom.query, dom.click, dom.fill, page.info, page.text, page.goto,
  *           input.tap, input.scroll, input.type, screen.screenshot, screen.mirror.start,
  *           screen.mirror.stop, mic.start, mic.stop, probe.run, ping
+ *
+ * Resilience: auto-reconnect with backoff on any failure/close, plus a JSON
+ * heartbeat every 15s so the tunnel stays warm and dead links are detected fast.
  */
 class GatewayClient(
     private val ctx: Context,
@@ -27,6 +34,10 @@ class GatewayClient(
     private val onLog: (String) -> Unit
 ) {
     private var ws: WebSocket? = null
+    private val main = Handler(Looper.getMainLooper())
+    private var heartbeat: Timer? = null
+    @Volatile private var stopped = false
+    private var retries = 0
 
     private val http = OkHttpClient.Builder()
         // Funnel/Tailscale TLS proxy negotiates h2 and drops the WS upgrade -> pin HTTP/1.1.
@@ -37,31 +48,69 @@ class GatewayClient(
         .build()
 
     fun connect() {
+        if (stopped) return
         val base = Config.gatewayUrl(ctx)
         if (base.isBlank()) { onLog("No gateway URL set"); return }
         val token = Config.gatewayToken(ctx)
         val url = wsUrl(base)
-        onLog("Connecting: $url")
+        onLog("Connecting: $url (try ${retries + 1})")
         val req = Request.Builder()
             .url(url)
             .apply { if (token.isNotBlank()) header("Authorization", "Bearer $token") }
             .build()
-        ws = http.newWebSocket(req, object : WebSocketListener() {
-            override fun onOpen(socket: WebSocket, response: Response) {
-                onLog("WS open")
-                socket.send(JSONObject().put("hello", "glasswing-browser").toString())
-            }
-            override fun onMessage(socket: WebSocket, text: String) = handleCommand(socket, text)
-            override fun onFailure(socket: WebSocket, t: Throwable, response: Response?) {
-                onLog("WS fail: ${t.message}")
-            }
-            override fun onClosed(socket: WebSocket, code: Int, reason: String) {
-                onLog("WS closed: $code $reason")
-            }
-        })
+        try {
+            ws = http.newWebSocket(req, object : WebSocketListener() {
+                override fun onOpen(socket: WebSocket, response: Response) {
+                    retries = 0
+                    onLog("WS open")
+                    socket.send(JSONObject().put("hello", "glasswing-browser").toString())
+                    startHeartbeat(socket)
+                }
+                override fun onMessage(socket: WebSocket, text: String) = handleCommand(socket, text)
+                override fun onFailure(socket: WebSocket, t: Throwable, response: Response?) {
+                    onLog("WS fail: ${t.message}")
+                    stopHeartbeat()
+                    scheduleReconnect()
+                }
+                override fun onClosed(socket: WebSocket, code: Int, reason: String) {
+                    onLog("WS closed: $code $reason")
+                    stopHeartbeat()
+                    scheduleReconnect()
+                }
+            })
+        } catch (e: Exception) {
+            onLog("connect err: ${e.message}")
+            scheduleReconnect()
+        }
     }
 
-    fun disconnect() { ws?.close(1000, "bye"); ws = null }
+    private fun startHeartbeat(socket: WebSocket) {
+        stopHeartbeat()
+        heartbeat = Timer("gw-hb", true).also { t ->
+            t.scheduleAtFixedRate(object : TimerTask() {
+                override fun run() {
+                    try { if (ws === socket) socket.send("{\"cmd\":\"ping\"}") } catch (_: Exception) {}
+                }
+            }, 15000, 15000)
+        }
+    }
+
+    private fun stopHeartbeat() { heartbeat?.cancel(); heartbeat = null }
+
+    private fun scheduleReconnect() {
+        if (stopped) return
+        val delay = (minOf(retries, 5) + 1) * 2000L  // 2,4,6,8,10,10...s
+        retries++
+        onLog("reconnect in ${delay}ms (try $retries)")
+        main.postDelayed({ if (!stopped) connect() }, delay)
+    }
+
+    fun disconnect() {
+        stopped = true
+        stopHeartbeat()
+        ws?.close(1000, "bye")
+        ws = null
+    }
     fun isConnected(): Boolean = ws != null
 
     private fun wsUrl(base: String): String {
