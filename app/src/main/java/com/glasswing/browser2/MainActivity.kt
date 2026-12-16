@@ -571,23 +571,25 @@ class MainActivity : AppCompatActivity(), CommandHandler {
 
     private fun startVoice() {
         val gemKey = Config.geminiKey(this)
-        if (gemKey.isNotBlank()) {
-            // Gemini Live real-time voice core: hear -> think -> browser tool -> speak.
-            try {
-                GeminiLive.start(this, gemKey) { feed -> Narration.narrate(feed, false) }
-                voiceRecording = true
-                Narration.narrate("Gemini Live... bolo", true)
-                log("gemini live: started")
-            } catch (e: Exception) {
-                voiceRecording = false
-                Narration.narrate("Gemini Live fail: ${e.message}", false)
-                log("gemini live error: ${e.message}")
-            }
-        } else {
-            // No Gemini key: real-time talk needs Gemini Live. Don't silently record.
+        if (gemKey.isBlank()) {
+            // No key: open the brain settings dialog so the user can paste the Gemini
+            // key without needing the (often hidden) menu. Dialog pre-fills gateway too.
             voiceRecording = false
-            Narration.narrate("Real-time talk ke liye Gemini key set karo: Settings > Gemini API key", false)
-            log("no gemini key; real-time talk requires it (recording fallback removed)")
+            Narration.narrate("Gemini key daalo — dialog khul raha hai", false)
+            log("no gemini key; opening settings dialog")
+            showBrainSettings()
+            return
+        }
+        // Gemini Live real-time voice core: hear -> think -> browser tool -> speak.
+        try {
+            GeminiLive.start(this, gemKey) { feed -> Narration.narrate(feed, false) }
+            voiceRecording = true
+            Narration.narrate("Gemini Live... bolo", true)
+            log("gemini live: started")
+        } catch (e: Exception) {
+            voiceRecording = false
+            Narration.narrate("Gemini Live fail: ${e.message}", false)
+            log("gemini live error: ${e.message}")
         }
     }
 
