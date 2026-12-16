@@ -558,30 +558,56 @@ class MainActivity : AppCompatActivity(), CommandHandler {
 
     private fun toggleVoiceTalk() {
         if (voiceRecording) {
-            val path = try { MicRecorder.stop() } catch (e: Exception) { "mic-error:${e.message}" }
-            voiceRecording = false
-            Narration.narrate("Voice note ready", false)
-            log("mic stopped: $path")
+            stopVoice()
         } else {
             // RECORD_AUDIO is a dangerous runtime permission -> ask first, record on grant.
             if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), REQ_RECORD_AUDIO)
                 return
             }
-            startRecording()
+            startVoice()
         }
     }
 
-    private fun startRecording() {
-        try {
-            MicRecorder.start(this)
-            voiceRecording = true
-            Narration.narrate("Listening... bolo", true)
-            log("mic recording")
-        } catch (e: Exception) {
-            voiceRecording = false
-            Narration.narrate("Mic fail: ${e.message}", false)
-            log("mic error: ${e.message}")
+    private fun startVoice() {
+        val gemKey = Config.geminiKey(this)
+        if (gemKey.isNotBlank()) {
+            // Gemini Live real-time voice core: hear -> think -> browser tool -> speak.
+            try {
+                GeminiLive.start(this, gemKey) { feed -> Narration.narrate(feed, false) }
+                voiceRecording = true
+                Narration.narrate("Gemini Live... bolo", true)
+                log("gemini live: started")
+            } catch (e: Exception) {
+                voiceRecording = false
+                Narration.narrate("Gemini Live fail: ${e.message}", false)
+                log("gemini live error: ${e.message}")
+            }
+        } else {
+            // Fallback: local mic recorder (agent transcribes on the box side).
+            try {
+                MicRecorder.start(this)
+                voiceRecording = true
+                Narration.narrate("Listening... bolo", true)
+                log("mic recording")
+            } catch (e: Exception) {
+                voiceRecording = false
+                Narration.narrate("Mic fail: ${e.message}", false)
+                log("mic error: ${e.message}")
+            }
+        }
+    }
+
+    private fun stopVoice() {
+        voiceRecording = false
+        if (GeminiLive.isRunning()) {
+            GeminiLive.stop()
+            Narration.narrate("Gemini Live stopped", false)
+            log("gemini live: stopped")
+        } else {
+            val path = try { MicRecorder.stop() } catch (e: Exception) { "mic-error:${e.message}" }
+            Narration.narrate("Voice note ready", false)
+            log("mic stopped: $path")
         }
     }
 
@@ -589,7 +615,7 @@ class MainActivity : AppCompatActivity(), CommandHandler {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_RECORD_AUDIO) {
             if (grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                startRecording()
+                startVoice()
             } else {
                 Narration.narrate("Mic permission denied", true)
                 log("mic permission denied")
