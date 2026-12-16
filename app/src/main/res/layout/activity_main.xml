@@ -66,6 +66,19 @@
         android:layout_height="0dp"
         android:layout_weight="1" />
 
+    <!-- Live voice commentary / narration feed (Glasswing brain events). -->
+    <TextView
+        android:id="@+id/narrationFeed"
+        android:layout_width="match_parent"
+        android:layout_height="84dp"
+        android:background="#1A1A1A"
+        android:fontFamily="monospace"
+        android:padding="6dp"
+        android:scrollbars="vertical"
+        android:textColor="#FFD54F"
+        android:textSize="11sp"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/logView"
         android:layout_width="match_parent"

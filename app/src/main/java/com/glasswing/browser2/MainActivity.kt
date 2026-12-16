@@ -30,13 +30,22 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import android.os.Looper
+import android.view.MotionEvent
+import androidx.activity.result.contract.ActivityResultContracts
+import android.media.projection.MediaProjectionManager
+import android.util.Log
 
 /**
  * Glasswing Browser 2: the same browser UI as Glasswing Browser, with the whole agent
  * layer removed (no bridge JS, no gateway, no command bus, no mirror, no mic, no
  * background service). Desktop site now really lays the page out at desktop width.
  */
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), CommandHandler {
 
     private lateinit var container: FrameLayout
     private lateinit var urlBar: EditText
@@ -56,6 +65,29 @@ class MainActivity : AppCompatActivity() {
         set(v) { prefs.edit().putBoolean("desktop_default", v).apply() }
 
     private val home = "https://www.google.com"
+
+    // ---- combo: agent link + live voice commentary ----
+    private val web: WebView get() = current?.web ?: throw IllegalStateException("no active tab")
+    private var narrationOn: Boolean
+        get() = prefs.getBoolean("narration_on", true)
+        set(v) { prefs.edit().putBoolean("narration_on", v).apply() }
+    private var voiceRecording = false
+
+    // Fresh MediaProjection consent every session (live screen to the agent).
+    private val mirrorConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == RESULT_OK && r.data != null) {
+            MirrorService.start(this, r.resultCode, r.data!!)
+            log("mirror: consent ok, starting")
+            Narration.narrate("Live screen mirror on", true)
+        } else {
+            log("mirror: consent denied/cancelled")
+        }
+    }
+
+    fun log(msg: String) {
+        Log.d("GlasswingBrowser2", msg)
+        statusView.post { statusView.text = msg }
+    }
 
     // ---- agent CDP relay (off by default) ----
     private var relay: CdpRelay?
@@ -78,6 +110,10 @@ class MainActivity : AppCompatActivity() {
         urlBar = findViewById(R.id.urlBar)
         statusView = findViewById(R.id.status)
         progress = findViewById(R.id.progress)
+        // Combo: agent link + live voice commentary (Glasswing brain events).
+        CommandBus.attach(this)
+        Narration.init(this)
+        Narration.onFeed = { runOnUiThread { renderFeed() } }
         tabsBtn = findViewById(R.id.tabsBtn)
         topBar = findViewById(R.id.topBar)
 
@@ -201,6 +237,11 @@ class MainActivity : AppCompatActivity() {
         s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
 
+        // Combo: window.glasswing DOM bridge for the agent brain (document-start).
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            try { WebViewCompat.addDocumentStartJavaScript(w, BridgeJs.SCRIPT, setOf("*")) } catch (_: Exception) {}
+        }
+
         w.setDownloadListener { url, _, _, _, _ ->
             try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {}
         }
@@ -216,6 +257,9 @@ class MainActivity : AppCompatActivity() {
                 val t = tabOf(view)
                 // Fallback for WebViews without document-start scripts.
                 if (t?.desktop == true && t.desktopScript == null) view.evaluateJavascript(DesktopUa.SCRIPT, null)
+                // Hide the bridge on sensitive origins; fall back if document-start not supported.
+                SensitiveGuard.apply(view, url, Config.sensitiveHosts(this@MainActivity))
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) view.evaluateJavascript(BridgeJs.SCRIPT, null)
                 if (view === current?.web) urlBar.setText(url)
             }
             override fun onPageFinished(view: WebView, url: String) {
@@ -340,6 +384,11 @@ class MainActivity : AppCompatActivity() {
         m.add(0, 6, 0, "Fit page to screen")
         m.add(0, 7, 0, "Clear cookies & cache")
         m.add(0, 8, 0, "Agent CDP relay" + if (relay?.running == true) " (ON)" else "")
+        // Combo: Glasswing brain (agent link) + live voice commentary + voice talk + live screen.
+        m.add(0, 9, 0, "Glasswing brain" + if (AgentService.isRunning) " (ON)" else " (OFF)")
+        m.add(0, 10, 0, "Narration/commentary").setCheckable(true).isChecked = narrationOn
+        m.add(0, 11, 0, "Voice talk")
+        m.add(0, 12, 0, if (MirrorService.isRunning) "Live screen (ON)" else "Live screen")
         pm.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> newTab(home)
@@ -357,6 +406,10 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "Cleared", Toast.LENGTH_SHORT).show()
                 }
                 8 -> showRelayDialog()
+                9 -> toggleBrain()
+                10 -> { narrationOn = !narrationOn; Narration.setEnabled(narrationOn); Toast.makeText(this, if (narrationOn) "Narration ON" else "Narration OFF", Toast.LENGTH_SHORT).show() }
+                11 -> toggleVoiceTalk()
+                12 -> if (MirrorService.isRunning) { MirrorService.stop(this); Toast.makeText(this, "Live screen OFF", Toast.LENGTH_SHORT).show() } else requestMirror()
             }
             true
         }
@@ -374,10 +427,175 @@ class MainActivity : AppCompatActivity() {
         current?.web?.requestFocus()
     }
 
+    // ---------- combo: agent command handler (dom / input / screen / mic) ----------
+    private val ui = android.os.Handler(Looper.getMainLooper())
+
+    override fun execute(cmd: String, args: JSONObject): Any? {
+        return when (cmd) {
+            "ping" -> "pong"
+            "page.info" -> onUi { JSONObject().put("url", web.url).put("title", web.title)
+                .put("tab", current?.id).put("desktop", current?.desktop == true)
+                .put("canBack", web.canGoBack()).put("canForward", web.canGoForward()) }
+            "page.text" -> evalSync(args.optString("selector", "").ifBlank { "body" }
+                .let { "window.glasswing ? window.glasswing.textOf(${jsStr(it)}) : 'NOBRIDGE'" })
+            "dom.query" -> evalSync("window.glasswing ? JSON.stringify(window.glasswing.query(${jsStr(args.optString("selector",""))}, ${args.optBoolean("all", false)})) : 'NOBRIDGE'")
+            "dom.click" -> evalSync("window.glasswing ? JSON.stringify(window.glasswing.click(${jsStr(args.optString("selector",""))})) : 'NOBRIDGE'")
+            "dom.clickText" -> evalSync("window.glasswing ? JSON.stringify(window.glasswing.clickText(${jsStr(args.optString("text",""))})) : 'NOBRIDGE'")
+            "dom.dump" -> evalSync("window.glasswing ? JSON.stringify(window.glasswing.dump(${jsStr(args.optString("selector",""))}, ${args.optInt("max",120)})) : 'NOBRIDGE'")
+            "page.eval" -> evalSync("window.glasswing ? JSON.stringify(window.glasswing.eval(${jsStr(args.optString("js",""))})) : 'NOBRIDGE'")
+            "dom.fill" -> evalSync("window.glasswing ? JSON.stringify(window.glasswing.fill(${jsStr(args.optString("selector",""))}, ${jsStr(args.optString("value",""))})) : 'NOBRIDGE'")
+            "page.goto" -> { onUi { web.loadUrl(args.optString("url","")) }; "navigating" }
+            "page.back" -> onUi { if (web.canGoBack()) { web.goBack(); "back" } else "no history" }
+            "page.forward" -> onUi { if (web.canGoForward()) { web.goForward(); "forward" } else "no forward" }
+            "page.reload" -> { onUi { web.reload() }; "reloading" }
+            "page.desktop" -> onUi { current?.let { setDesktop(it, args.optBoolean("on", true)) }; "desktop=${current?.desktop}" }
+            "tab.new" -> onUi { newTab(args.optString("url", "https://www.google.com")).id }
+            "tab.list" -> onUi { JSONArray().apply { tabs.forEach { put(JSONObject().put("id", it.id).put("url", it.url)
+                .put("title", it.title).put("current", it === current).put("desktop", it.desktop)) } } }
+            "tab.switch" -> onUi { switchTab(args.optInt("id")); "tab=${current?.id}" }
+            "tab.close" -> onUi { closeTab(args.optInt("id", current?.id ?: -1)); "closed" }
+            "history.list" -> HistoryStore.list(this).let { a -> JSONArray().apply { for (i in 0 until minOf(a.length(), args.optInt("max", 50))) put(a.get(i)) } }
+            "input.tap" -> { tap(args.optInt("x",0).toFloat(), args.optInt("y",0).toFloat()); "tapped" }
+            "input.scroll" -> { scroll(args.optInt("dy", 300)); "scrolled" }
+            "input.type" -> injectText(args.optString("text", ""), args.optString("selector", ""))
+            "screen.screenshot" -> { val d = ScreenCapture.capture(this); Reporter.uploadScreenshot(this, d); d }
+            "screen.mirror.start" -> { onUi { requestMirror() }; "consent dialog shown on phone (user must tap Start)" }
+            "screen.mirror.stop" -> { MirrorService.stop(this); "mirror stopped" }
+            "screen.mirror.status" -> JSONObject().put("running", MirrorService.isRunning).put("error", MirrorService.lastError)
+            "mic.start" -> { MicRecorder.start(this); "mic recording" }
+            "mic.stop" -> MicRecorder.stop()
+            "probe.run" -> Probe.run(this, args.optString("url", onUi { web.url } ?: ""))
+            else -> throw IllegalArgumentException("unknown cmd: $cmd")
+        }
+    }
+
+    private fun jsStr(s: String): String = JSONObject.quote(s)
+
+    private fun <T> onUi(block: () -> T): T {
+        if (Looper.myLooper() == Looper.getMainLooper()) return block()
+        var result: T? = null
+        var err: Throwable? = null
+        val latch = CountDownLatch(1)
+        ui.post { try { result = block() } catch (e: Throwable) { err = e } finally { latch.countDown() } }
+        if (!latch.await(5, TimeUnit.SECONDS)) throw IllegalStateException("UI timeout")
+        err?.let { throw it }
+        @Suppress("UNCHECKED_CAST")
+        return result as T
+    }
+
+    /** Evaluate JS on the WebView thread and return the value synchronously. */
+    private fun evalSync(js: String): Any? {
+        var out: String? = null
+        val latch = CountDownLatch(1)
+        ui.post {
+            try {
+                web.evaluateJavascript(js) { v ->
+                    out = v?.let {
+                        if (it.length >= 2 && it.startsWith("\"") && it.endsWith("\"")) {
+                            try { JSONObject("{\"v\":$it}").getString("v") } catch (e: Exception) { it }
+                        } else it
+                    }
+                    latch.countDown()
+                }
+            } catch (e: Exception) { out = "ERR:${e.message}"; latch.countDown() }
+        }
+        latch.await(8, TimeUnit.SECONDS)
+        return out ?: "TIMEOUT"
+    }
+
+    // ---------- native MotionEvent injection (canvas/SPA fallback) ----------
+    private fun tap(x: Float, y: Float) = onUi {
+        val now = android.os.SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+        val up = MotionEvent.obtain(now, now + 60, MotionEvent.ACTION_UP, x, y, 0)
+        web.dispatchTouchEvent(down)
+        web.dispatchTouchEvent(up)
+        down.recycle(); up.recycle()
+    }
+
+    private fun scroll(dy: Int) = onUi { web.scrollBy(0, dy) }
+
+    private fun injectText(text: String, selector: String): String {
+        if (selector.isNotBlank()) {
+            return evalSync("window.glasswing ? JSON.stringify(window.glasswing.fill(${jsStr(selector)}, ${jsStr(text)})) : 'NOBRIDGE'").toString()
+        }
+        onUi {
+            val kcm = android.view.KeyCharacterMap.load(android.view.KeyCharacterMap.VIRTUAL_KEYBOARD)
+            kcm.getEvents(text.toCharArray())?.forEach { web.dispatchKeyEvent(it) }
+        }
+        return "typed"
+    }
+
+    // ---------- mirror ----------
+    private fun requestMirror() {
+        if (MirrorService.isRunning) { log("mirror already running"); return }
+        val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        mirrorConsent.launch(mpm.createScreenCaptureIntent())  // fresh consent every session
+    }
+
+    // ---------- live commentary feed ----------
+    private fun renderFeed() {
+        val v = findViewById<TextView>(R.id.narrationFeed) ?: return
+        val lines = Narration.lines()
+        v.text = if (lines.isEmpty()) "" else lines.joinToString("\n")
+        v.post { v.scrollTo(0, v.bottom) }
+    }
+
+    // ---------- Glasswing brain (agent link) ----------
+    private fun toggleBrain() {
+        if (AgentService.isRunning) {
+            startService(Intent(this, AgentService::class.java).setAction(AgentService.ACTION_STOP))
+            log("brain off")
+            Narration.narrate("Glasswing brain off", true)
+        } else {
+            if (Config.gatewayUrl(this).isBlank()) { showBrainSettings(); return }
+            startService(Intent(this, AgentService::class.java))
+            log("brain on")
+            Narration.narrate("Glasswing brain connected", true)
+        }
+    }
+
+    private fun toggleVoiceTalk() {
+        if (voiceRecording) {
+            val path = MicRecorder.stop()
+            voiceRecording = false
+            Narration.narrate("Voice note ready: $path", false)
+            // Full loop: the brain calls mic.start/mic.stop itself to transcribe + act.
+            // Here we only record and hand the path to the agent side (phase 3).
+            log("mic stopped: $path")
+        } else {
+            MicRecorder.start(this)
+            voiceRecording = true
+            Narration.narrate("Listening... bolo", true)
+            log("mic recording")
+        }
+    }
+
+    private fun showBrainSettings() {
+        val urlEt = EditText(this).apply { setText(Config.gatewayUrl(this@MainActivity)); hint = "Gateway URL (e.g. https://host:8443/gw)" }
+        val tokenEt = EditText(this).apply { setText(Config.gatewayToken(this@MainActivity)); hint = "Gateway token" }
+        val box = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding(48, 24, 48, 0); addView(urlEt); addView(tokenEt) }
+        AlertDialog.Builder(this).setTitle("Glasswing brain")
+            .setView(box)
+            .setPositiveButton("Save & connect") { _, _ ->
+                androidx.preference.PreferenceManager.getDefaultSharedPreferences(this@MainActivity).edit()
+                    .putString("gateway_url", urlEt.text.toString().trim())
+                    .putString("gateway_token", tokenEt.text.toString().trim())
+                    .apply()
+                startService(Intent(this, AgentService::class.java))
+                Narration.narrate("Brain connecting...", true)
+                log("brain: starting agent link")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     override fun onDestroy() {
         // Activity gone = WebViews gone, so nothing left to relay: stop service too.
         // (Minimize / screen off does NOT reach here; the service keeps the relay alive then.)
         if (isFinishing) RelayService.stop(this)
+        CommandBus.detach(this)
+        Narration.shutdown()
         tabs.forEach { try { it.web.destroy() } catch (_: Exception) {} }
         tabs.clear(); current = null
         super.onDestroy()

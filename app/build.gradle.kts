@@ -11,8 +11,8 @@ android {
         applicationId = "com.glasswing.browser2"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "2.1.1"
+        versionCode = 4
+        versionName = "2.2.0"
     }
 
     signingConfigs {
@@ -56,4 +56,7 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.webkit:webkit:1.11.0")
+    implementation("androidx.preference:preference-ktx:1.2.1")
+    implementation("org.json:json:20240303")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

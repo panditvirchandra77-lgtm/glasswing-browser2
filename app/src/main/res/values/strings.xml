@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Glasswing Browser 2</string>
+    <string name="settings_title">Glasswing settings</string>
+    <string name="a11y_desc">Lets your own Glasswing agent control this phone\'s apps by stable refs (read the UI tree, tap and type without coordinates). No coordinates are sent anywhere; only the agent gateway you configured.</string>
 </resources>
