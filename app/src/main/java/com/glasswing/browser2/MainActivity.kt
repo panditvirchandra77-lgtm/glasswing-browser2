@@ -584,17 +584,10 @@ class MainActivity : AppCompatActivity(), CommandHandler {
                 log("gemini live error: ${e.message}")
             }
         } else {
-            // Fallback: local mic recorder (agent transcribes on the box side).
-            try {
-                MicRecorder.start(this)
-                voiceRecording = true
-                Narration.narrate("Listening... bolo", true)
-                log("mic recording")
-            } catch (e: Exception) {
-                voiceRecording = false
-                Narration.narrate("Mic fail: ${e.message}", false)
-                log("mic error: ${e.message}")
-            }
+            // No Gemini key: real-time talk needs Gemini Live. Don't silently record.
+            voiceRecording = false
+            Narration.narrate("Real-time talk ke liye Gemini key set karo: Settings > Gemini API key", false)
+            log("no gemini key; real-time talk requires it (recording fallback removed)")
         }
     }
 
