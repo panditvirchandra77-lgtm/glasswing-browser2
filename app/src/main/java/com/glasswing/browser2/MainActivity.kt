@@ -121,6 +121,7 @@ class MainActivity : AppCompatActivity(), CommandHandler {
         findViewById<Button>(R.id.backBtn).setOnClickListener { current?.web?.let { if (it.canGoBack()) it.goBack() } }
         findViewById<Button>(R.id.fwdBtn).setOnClickListener { current?.web?.let { if (it.canGoForward()) it.goForward() } }
         findViewById<Button>(R.id.reloadBtn).setOnClickListener { current?.web?.reload() }
+        findViewById<Button>(R.id.micBtn).setOnClickListener { toggleVoiceTalk() }
         tabsBtn.setOnClickListener { showTabs() }
         findViewById<Button>(R.id.menuBtn).setOnClickListener { showMenu(it) }
         urlBar.setOnEditorActionListener { _, id, _ ->
