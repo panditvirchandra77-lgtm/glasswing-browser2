@@ -72,6 +72,7 @@ class MainActivity : AppCompatActivity(), CommandHandler {
         get() = prefs.getBoolean("narration_on", true)
         set(v) { prefs.edit().putBoolean("narration_on", v).apply() }
     private var voiceRecording = false
+    private companion object { const val REQ_RECORD_AUDIO = 42 }
 
     // Fresh MediaProjection consent every session (live screen to the agent).
     private val mirrorConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -557,17 +558,42 @@ class MainActivity : AppCompatActivity(), CommandHandler {
 
     private fun toggleVoiceTalk() {
         if (voiceRecording) {
-            val path = MicRecorder.stop()
+            val path = try { MicRecorder.stop() } catch (e: Exception) { "mic-error:${e.message}" }
             voiceRecording = false
-            Narration.narrate("Voice note ready: $path", false)
-            // Full loop: the brain calls mic.start/mic.stop itself to transcribe + act.
-            // Here we only record and hand the path to the agent side (phase 3).
+            Narration.narrate("Voice note ready", false)
             log("mic stopped: $path")
         } else {
+            // RECORD_AUDIO is a dangerous runtime permission -> ask first, record on grant.
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), REQ_RECORD_AUDIO)
+                return
+            }
+            startRecording()
+        }
+    }
+
+    private fun startRecording() {
+        try {
             MicRecorder.start(this)
             voiceRecording = true
             Narration.narrate("Listening... bolo", true)
             log("mic recording")
+        } catch (e: Exception) {
+            voiceRecording = false
+            Narration.narrate("Mic fail: ${e.message}", false)
+            log("mic error: ${e.message}")
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_RECORD_AUDIO) {
+            if (grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                startRecording()
+            } else {
+                Narration.narrate("Mic permission denied", true)
+                log("mic permission denied")
+            }
         }
     }
 
